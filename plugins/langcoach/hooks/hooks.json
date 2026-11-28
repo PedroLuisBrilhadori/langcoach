@@ -1,0 +1,47 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "process",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/langcoach.mjs", "hook", "prompt"],
+            "timeoutMs": 4000,
+            "statusMessage": "langcoach: conferindo o seu texto",
+            "onError": "allow"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|ApplyPatch",
+        "hooks": [
+          {
+            "type": "process",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/langcoach.mjs", "hook", "write"],
+            "timeoutMs": 4000,
+            "statusMessage": "langcoach: idioma do que foi gravado",
+            "onError": "allow"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "process",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/langcoach.mjs", "hook", "stop"],
+            "timeoutMs": 4000,
+            "statusMessage": "langcoach: conferindo o idioma da resposta",
+            "onError": "allow"
+          }
+        ]
+      }
+    ]
+  }
+}

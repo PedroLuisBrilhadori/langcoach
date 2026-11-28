@@ -1,0 +1,18 @@
+{
+  "output": {
+    "default": "en",
+    "enforceReply": true,
+    "rules": [
+      {
+        "path": "docs/pt/*.md",
+        "language": "pt-BR",
+        "enforce": true
+      },
+      {
+        "path": "docs/en/*.md",
+        "language": "en",
+        "enforce": true
+      }
+    ]
+  }
+}

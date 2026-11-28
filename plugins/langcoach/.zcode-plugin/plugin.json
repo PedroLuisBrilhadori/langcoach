@@ -1,0 +1,13 @@
+{
+  "name": "langcoach",
+  "version": "0.2.2",
+  "description": "Coach de idiomas passivo: confere o texto que você já escreve (prompts, commits) com o LanguageTool local, sem gastar token do modelo principal.",
+  "description_i18n": {
+    "en": "Passive language coach: checks the text you already write (prompts, commits) with a local LanguageTool, without spending main-model tokens."
+  },
+  "author": {
+    "name": "Pedro Luís Brilhadori"
+  },
+  "hooks": "./hooks/hooks.json",
+  "skills": "./skills"
+}

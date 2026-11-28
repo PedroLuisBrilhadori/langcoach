@@ -1,0 +1,12 @@
+{
+  "name": "dev-langcoach-57607a85",
+  "plugins": [
+    {
+      "name": "langcoach",
+      "source": "./langcoach",
+      "version": "0.2.2",
+      "description": "Coach de idiomas passivo: confere o texto que você já escreve (prompts, commits) com o LanguageTool local, sem gastar token do modelo principal.",
+      "displayName": "langcoach"
+    }
+  ]
+}

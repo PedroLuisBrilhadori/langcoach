@@ -1,0 +1,7 @@
+# Workspace local só do front (web/). Também impede o pnpm de subir e adotar
+# o pnpm-workspace.yaml da raiz do workspace (projetos/).
+packages:
+  - '.'
+# pnpm 11: aprovação explícita de build scripts por pacote.
+allowBuilds:
+  esbuild: true # vite precisa do binário nativo

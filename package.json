@@ -1,0 +1,23 @@
+{
+  "name": "langcoach",
+  "private": true,
+  "type": "module",
+  "description": "Coach de idiomas passivo para quem trabalha com agentes de código: confere o texto que você já escreve (prompts, commits) com regras determinísticas locais, sem gastar token do modelo principal.",
+  "engines": {
+    "node": ">=20.3"
+  },
+  "scripts": {
+    "langcoach": "node plugins/langcoach/bin/langcoach.mjs",
+    "test": "node --test 'test/*.test.mjs'",
+    "selftest": "node plugins/langcoach/bin/langcoach.mjs selftest",
+    "lt:up": "docker compose up -d",
+    "lt:down": "docker compose down",
+    "lt:status": "node plugins/langcoach/bin/langcoach.mjs status",
+    "lt:logs": "docker compose logs --tail=50 languagetool",
+    "panel": "node plugins/langcoach/bin/langcoach.mjs panel",
+    "build:web": "pnpm -C web install && pnpm -C web build",
+    "glossary:check": "node scripts/build-glossary.mjs en --check",
+    "rules:test": "node plugins/langcoach/bin/langcoach.mjs rules test",
+    "sync-agents": "node plugins/langcoach/bin/langcoach.mjs sync-agents"
+  }
+}

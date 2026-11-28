@@ -1,0 +1,20 @@
+# LanguageTool local do langcoach — regras determinísticas de gramática e
+# ortografia, sem LLM e sem nada sair da máquina.
+#
+# Imagem: uma das três comunitárias listadas no README do LanguageTool (não
+# existe imagem oficial `languagetool/languagetool`). A `erikvl87` já traz o
+# fastText `lid.176` embutido — é o detector de idioma que o LT usa quando está
+# presente, e detecção por frase é o coração do langcoach (input misto pt/en).
+#
+#   pnpm lt:up | lt:down | lt:status | lt:logs
+services:
+  languagetool:
+    image: erikvl87/languagetool:6.8-dockerupdate-1
+    container_name: langcoach-languagetool
+    ports:
+      # loopback só: nada na malha, nada exposto
+      - "127.0.0.1:8010:8010"
+    environment:
+      # 1 g é folgado para en + pt (o default da imagem é 512m)
+      Java_Xmx: 1g
+    restart: unless-stopped

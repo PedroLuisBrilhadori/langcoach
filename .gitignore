@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.*
+.DS_Store
+Thumbs.db
+__pycache__/
+
+# estado gerado pelo plugin video-agent do ZCode
+.video_agent/
