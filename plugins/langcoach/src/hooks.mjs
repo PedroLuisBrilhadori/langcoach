@@ -100,6 +100,28 @@ function sessionIdOf(payload, fallback = null) {
   return payload.session_id ?? payload.sessionId ?? payload.conversationId ?? fallback;
 }
 
+/** Extrai só o texto escrito pela pessoa de um USER_INPUT do Antigravity,
+ *  descartando envelopes XML (<ADDITIONAL_METADATA>, <USER_SETTINGS_CHANGE>,
+ *  <SYSTEM_MESSAGE>) e boilerplate de comentários inline. */
+export function extractAntigravityUserText(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return "";
+  const parts = [];
+  for (const m of raw.matchAll(/^The user's comment was:\s*(.+)$/gm)) {
+    if (m[1].trim()) parts.push(m[1].trim());
+  }
+  const reqs = [...raw.matchAll(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/g)]
+    .map((m) => m[1].trim())
+    .filter(Boolean);
+  if (reqs.length) {
+    parts.push(...reqs);
+    return parts.join("\n\n");
+  }
+  if (parts.length) return parts.join("\n\n");
+  return raw
+    .replace(/<(ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_MESSAGE)>[\s\S]*?<\/\1>/g, "")
+    .trim();
+}
+
 /** Lê do fim do transcript JSONL (Antigravity) o último passo do tipo pedido. */
 function lastTranscriptStep(transcriptPath, type) {
   if (typeof transcriptPath !== "string" || !transcriptPath) return null;
@@ -114,8 +136,11 @@ function lastTranscriptStep(transcriptPath, type) {
       } catch {
         continue;
       }
+      if (type === "USER_INPUT" && step?.source === "SYSTEM") continue;
       if (step?.type === type && typeof step.content === "string" && step.content.trim()) {
-        return { stepIndex: step.step_index ?? null, content: step.content };
+        const content = type === "USER_INPUT" ? extractAntigravityUserText(step.content) : step.content;
+        if (!content) continue;
+        return { stepIndex: step.step_index ?? null, content };
       }
     }
   } catch {

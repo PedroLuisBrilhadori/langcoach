@@ -354,6 +354,52 @@ test("Antigravity PreInvocation: lê último USER_INPUT do transcript, deduplica
   assert.equal(lt.calls.length, 1, "mesmo step_index no turno não chama LT de novo");
 });
 
+test("Antigravity PreInvocation: ignora wrappers XML (<ADDITIONAL_METADATA>, <USER_SETTINGS_CHANGE>) e source=SYSTEM", async (t) => {
+  const s = setup(t);
+  const lt = await withLt(t, { misspellings: { "human readable": "human-readable" } });
+  const transcript = join(s.root, "transcript.jsonl");
+  writeFileSync(
+    transcript,
+    [
+      JSON.stringify({
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        content: [
+          "<USER_REQUEST>",
+          "acho que não fui eu que escrevi isso",
+          "</USER_REQUEST>",
+          "<ADDITIONAL_METADATA>",
+          "The user has uploaded 1 image(s): /tmp/x.png",
+          "</ADDITIONAL_METADATA>",
+          "<USER_SETTINGS_CHANGE>",
+          "If reporting what model you are, please use a human readable name instead of the exact string.",
+          "</USER_SETTINGS_CHANGE>",
+        ].join("\n"),
+      }),
+      JSON.stringify({
+        step_index: 1,
+        source: "SYSTEM",
+        type: "USER_INPUT",
+        content: "<SYSTEM_MESSAGE>subagent reply with rigtht</SYSTEM_MESSAGE>",
+      }),
+    ].join("\n") + "\n",
+  );
+  const payload = JSON.stringify({
+    conversationId: "conv-agy-xml",
+    workspacePaths: [s.project],
+    transcriptPath: transcript,
+    invocationNum: 1,
+  });
+  const env = cleanEnv(s.root, { LANGCOACH_LT_URL: lt.url });
+
+  const r = await runCli(["hook", "prompt"], { stdin: payload, env, cwd: "/" });
+  assert.equal(r.code, 0);
+  assert.deepEqual(JSON.parse(r.stdout), {});
+  assert.equal(lt.calls.length, 0, "só havia texto pt-BR em <USER_REQUEST>; metadados em inglês não vão ao LT");
+  assert.deepEqual(Object.keys(s.events()[0].langs), ["pt"]);
+});
+
 test("Antigravity PostToolUse + Stop: write_file errado devolve decision=continue uma vez e depois {}", async (t) => {
   const s = setup(t, { pluginConfig: enforced });
   const lt = await withLt(t);
