@@ -32,8 +32,10 @@ Não há `pnpm install` nem build: o plugin instalado é uma cópia do diretóri
 
 ```
 plugins/langcoach/          ← o plugin (dir = nome do manifest)
+├── plugin.json              manifest Antigravity (raiz do plugin)
+├── hooks.json               Antigravity: PreInvocation · PostToolUse (write_file|edit_file) · Stop
 ├── .zcode-plugin/plugin.json
-├── hooks/hooks.json         UserPromptSubmit · PostToolUse (Write/Edit) · Stop
+├── hooks/hooks.json         ZCode/Claude: UserPromptSubmit · PostToolUse (Write/Edit) · Stop
 ├── web-dist/                build do painel (gerado por `pnpm build:web`)
 ├── skills/langcoach-review/ revisão semanal a partir do log
 ├── bin/langcoach.mjs        entrada do CLI

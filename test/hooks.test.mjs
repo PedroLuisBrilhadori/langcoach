@@ -321,3 +321,71 @@ test("hook de commit sem --file é uso inválido; LT fora do ar não barra o com
   assert.equal(r.code, 0, "coach nunca impede um commit");
   assert.match(r.stderr, /LanguageTool fora do ar/);
 });
+
+test("Antigravity PreInvocation: lê último USER_INPUT do transcript, deduplica por step_index e responde {}", async (t) => {
+  const s = setup(t);
+  const lt = await withLt(t, { misspellings: { rigtht: "Right" } });
+  const transcript = join(s.root, "transcript.jsonl");
+  writeFileSync(
+    transcript,
+    [
+      JSON.stringify({ step_index: 1, type: "USER_INPUT", content: "rigtht, small models can help me" }),
+      JSON.stringify({ step_index: 2, type: "PLANNER_RESPONSE", content: "working..." }),
+    ].join("\n") + "\n",
+  );
+  const payload = JSON.stringify({
+    conversationId: "conv-agy-1",
+    workspacePaths: [s.project],
+    transcriptPath: transcript,
+    invocationNum: 1,
+  });
+  const env = cleanEnv(s.root, { LANGCOACH_LT_URL: lt.url });
+
+  const first = await runCli(["hook", "prompt"], { stdin: payload, env, cwd: "/" });
+  assert.equal(first.code, 0);
+  assert.deepEqual(JSON.parse(first.stdout), {});
+  assert.equal(lt.calls.length, 1);
+  assert.equal(s.events().length, 1);
+  assert.equal(s.events()[0].session, "conv-agy-1");
+
+  const second = await runCli(["hook", "prompt"], { stdin: payload, env, cwd: "/" });
+  assert.equal(second.code, 0);
+  assert.deepEqual(JSON.parse(second.stdout), {});
+  assert.equal(lt.calls.length, 1, "mesmo step_index no turno não chama LT de novo");
+});
+
+test("Antigravity PostToolUse + Stop: write_file errado devolve decision=continue uma vez e depois {}", async (t) => {
+  const s = setup(t, { pluginConfig: enforced });
+  const lt = await withLt(t);
+  const env = cleanEnv(s.root, { LANGCOACH_LT_URL: lt.url });
+  const file = join(s.project, "docs", "guia.md");
+
+  const write = await runCli(["hook", "write"], {
+    stdin: JSON.stringify({
+      conversationId: "conv-agy-2",
+      workspacePaths: [s.project],
+      toolCall: { name: "write_file", args: { Path: file, Content: `# Guia\n\n${EN_ANSWER}\n` } },
+    }),
+    env,
+    cwd: "/",
+  });
+  assert.equal(write.code, 0);
+  assert.deepEqual(JSON.parse(write.stdout), {});
+
+  const stop = await runCli(["hook", "stop"], {
+    stdin: JSON.stringify({ conversationId: "conv-agy-2", workspacePaths: [s.project], executionNum: 1 }),
+    env,
+    cwd: "/",
+  });
+  assert.equal(stop.code, 0);
+  const out = JSON.parse(stop.stdout);
+  assert.equal(out.decision, "continue");
+  assert.match(out.reason, /docs\/guia\.md/);
+
+  const stop2 = await runCli(["hook", "stop"], {
+    stdin: JSON.stringify({ conversationId: "conv-agy-2", workspacePaths: [s.project], executionNum: 2 }),
+    env,
+    cwd: "/",
+  });
+  assert.deepEqual(JSON.parse(stop2.stdout), {});
+});

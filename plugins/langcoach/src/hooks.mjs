@@ -17,7 +17,7 @@
 //   tool_name/tool_input (PostToolUse) · last_assistant_message e
 //   stop_hook_active (Stop) · transcript_path
 
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { coach } from "./coach.mjs";
@@ -77,18 +77,51 @@ export async function runHook(name, args = [], io = {}) {
   } catch {
     payload = {}; // stdin vazio ou não-JSON: segue sem payload
   }
-  const payloadDir = [payload.cwd, payload.project_dir, payload.projectDir].find(
+  const workspaceDir = Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] : undefined;
+  const payloadDir = [payload.cwd, payload.project_dir, payload.projectDir, workspaceDir].find(
     (v) => typeof v === "string" && v,
   );
   const projectDir = env.ZCODE_PROJECT_DIR || env.CLAUDE_PROJECT_DIR || payloadDir || cwd;
   try {
-    if (name === "prompt") return await hookPrompt(payload, { env, cwd: projectDir });
-    if (name === "write") return await hookWrite(payload, { env });
+    if (name === "prompt") return await hookPrompt(payload, { env, cwd: projectDir, stdout });
+    if (name === "write") return await hookWrite(payload, { env, stdout });
     if (name === "stop") return await hookStop(payload, { env, cwd: projectDir, stdout });
     return EXIT.OK;
   } catch (err) {
     return crashed(name, err, { env, stderr });
   }
+}
+
+function isAntigravity(payload) {
+  return Boolean(payload.conversationId || Array.isArray(payload.workspacePaths) || payload.toolCall);
+}
+
+function sessionIdOf(payload, fallback = null) {
+  return payload.session_id ?? payload.sessionId ?? payload.conversationId ?? fallback;
+}
+
+/** Lê do fim do transcript JSONL (Antigravity) o último passo do tipo pedido. */
+function lastTranscriptStep(transcriptPath, type) {
+  if (typeof transcriptPath !== "string" || !transcriptPath) return null;
+  try {
+    const lines = readFileSync(transcriptPath, "utf8").split("\n");
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      let step;
+      try {
+        step = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (step?.type === type && typeof step.content === "string" && step.content.trim()) {
+        return { stepIndex: step.step_index ?? null, content: step.content };
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 function crashed(hook, err, { env, stderr }) {
@@ -106,20 +139,36 @@ function noticesInWindow(env, since, predicate) {
 
 // ---------------------------------------------------------------- hook prompt
 
-async function hookPrompt(payload, { env, cwd }) {
-  const prompt = typeof payload.prompt === "string" ? payload.prompt : "";
+async function hookPrompt(payload, { env, cwd, stdout }) {
+  const agy = isAntigravity(payload);
+  const replyEmpty = () => {
+    if (agy) stdout.write("{}\n");
+    return EXIT.OK;
+  };
+  let prompt = typeof payload.prompt === "string" ? payload.prompt : "";
+  const session = sessionIdOf(payload);
+  if (!prompt && agy && payload.transcriptPath) {
+    const step = lastTranscriptStep(payload.transcriptPath, "USER_INPUT");
+    if (!step) return replyEmpty();
+    if (session && step.stepIndex !== null) {
+      const state = readSessionState(session, env);
+      if (state.lastPromptStep === step.stepIndex) return replyEmpty();
+      writeSessionState(session, env, { ...state, lastPromptStep: step.stepIndex });
+    }
+    prompt = step.content;
+  }
   const { config } = loadConfig({ cwd, env });
-  if (!config.enabled || !prompt.trim()) return EXIT.OK;
+  if (!config.enabled || !prompt.trim()) return replyEmpty();
 
   const lt = new LanguageTool({ url: config.lt.url, timeoutMs: config.budgetMs });
   const meta = {
     kind: "prompt",
     project: projectName(cwd, env),
-    session: payload.session_id ?? payload.sessionId ?? null,
+    session,
   };
   try {
     const res = await coach({ text: prompt, source: "prompt", config, lt });
-    if (!res.sentences) return EXIT.OK; // "ok", "go on": nada conferido, nada a logar
+    if (!res.sentences) return replyEmpty(); // "ok", "go on": nada conferido, nada a logar
     const now = Date.now();
     const notified =
       config.notify &&
@@ -141,7 +190,7 @@ async function hookPrompt(payload, { env, cwd }) {
       env,
     );
     if (notified) notify(formatNotification(res), { env });
-    return EXIT.OK;
+    return replyEmpty();
   } catch (err) {
     if (!(err instanceof LTUnreachable)) throw err;
     appendEvent({ ...meta, error: "lt_unreachable", detail: err.message }, env);
@@ -156,7 +205,7 @@ async function hookPrompt(payload, { env, cwd }) {
         { env },
       );
     }
-    return EXIT.OK;
+    return replyEmpty();
   }
 }
 
@@ -210,75 +259,107 @@ function sessionStatePath(session, env) {
   return join(dataDir(env), `session-${String(session).replace(/[^\w.-]/g, "_")}.json`);
 }
 
-function readPending(session, env) {
+function readSessionState(session, env) {
   try {
-    return JSON.parse(readFileSync(sessionStatePath(session, env), "utf8")).pending ?? [];
+    return JSON.parse(readFileSync(sessionStatePath(session, env), "utf8")) ?? {};
   } catch {
-    return [];
+    return {};
   }
 }
 
-function writePending(session, env, pending) {
+function writeSessionState(session, env, state) {
   const path = sessionStatePath(session, env);
-  if (!pending.length) {
+  const hasPending = Array.isArray(state.pending) && state.pending.length > 0;
+  const hasPromptStep = state.lastPromptStep !== undefined && state.lastPromptStep !== null;
+  if (!hasPending && !hasPromptStep) {
     if (existsSync(path)) unlinkSync(path);
     return;
   }
-  writeFileSync(path, JSON.stringify({ pending }));
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(state));
 }
 
-async function hookWrite(payload, { env }) {
-  const input = payload.tool_input ?? payload.toolInput ?? {};
-  const file = input.file_path ?? input.filePath ?? input.path;
-  if (typeof file !== "string" || !file.trim()) return EXIT.OK;
-  const written = input.new_string ?? input.newString ?? input.content ?? input.newContent;
-  if (typeof written !== "string" || !written.trim()) return EXIT.OK;
+function readPending(session, env) {
+  return readSessionState(session, env).pending ?? [];
+}
+
+function writePending(session, env, pending) {
+  const state = readSessionState(session, env);
+  writeSessionState(session, env, { ...state, pending });
+}
+
+async function hookWrite(payload, { env, stdout }) {
+  const agy = isAntigravity(payload);
+  const replyEmpty = () => {
+    if (agy) stdout.write("{}\n");
+    return EXIT.OK;
+  };
+  const input = payload.tool_input ?? payload.toolInput ?? payload.toolCall?.args ?? {};
+  const file = input.file_path ?? input.filePath ?? input.path ?? input.Path ?? input.TargetFile;
+  if (typeof file !== "string" || !file.trim()) return replyEmpty();
+  const written =
+    input.new_string ??
+    input.newString ??
+    input.content ??
+    input.newContent ??
+    input.Content ??
+    input.Replacement ??
+    input.CodeContent ??
+    input.ReplacementContent;
+  if (typeof written !== "string" || !written.trim()) return replyEmpty();
 
   // as regras valem para o repo DO ARQUIVO, não para o diretório da sessão
   const repo = findRepoRoot(dirname(resolve(file)));
-  if (!repo) return EXIT.OK;
+  if (!repo) return replyEmpty();
   const { config, output } = loadConfig({ cwd: repo, env });
-  if (!config.enabled) return EXIT.OK;
+  if (!config.enabled) return replyEmpty();
   const path = relative(repo, resolve(file)).split("\\").join("/");
-  if (path.startsWith("..")) return EXIT.OK;
+  if (path.startsWith("..")) return replyEmpty();
 
-  const session = payload.session_id ?? payload.sessionId ?? "nosession";
+  const session = sessionIdOf(payload, "nosession");
   const meta = { kind: "write", project: projectName(repo, env), path, session };
   const { resolution, conflict } = resolvePath(output, path);
   if (conflict.length) {
     appendEvent({ ...meta, error: "rule_conflict", detail: conflict.map((c) => `${c.scope}:${c.path}`).join(", ") }, env);
-    return EXIT.OK;
+    return replyEmpty();
   }
-  if (!resolution?.enforce) return EXIT.OK;
+  if (!resolution?.enforce) return replyEmpty();
 
   const expected = resolveLanguageName(resolution.language);
-  if (!expected) return EXIT.OK;
+  if (!expected) return replyEmpty();
   const lt = new LanguageTool({ url: config.lt.url, timeoutMs: config.budgetMs });
   const detected = await dominantLanguage(written, config, lt);
-  if (!detected) return EXIT.OK; // quase só código: nada a conferir
+  if (!detected) return replyEmpty(); // quase só código: nada a conferir
   const ok = detected.base === expected;
   appendEvent({ ...meta, expected, detected: detected.base, share: Number(detected.share.toFixed(2)), ok }, env);
-  if (ok) return EXIT.OK;
+  if (ok) return replyEmpty();
 
   const pending = readPending(session, env);
   if (!pending.some((p) => p.path === path)) pending.push({ path, language: resolution.language, detected: detected.base });
   writePending(session, env, pending);
-  return EXIT.OK;
+  return replyEmpty();
 }
 
 // ------------------------------------------------------------------ hook stop
 
 async function hookStop(payload, { env, cwd, stdout }) {
-  const session = payload.session_id ?? payload.sessionId ?? "nosession";
+  const agy = isAntigravity(payload);
+  const replyAllow = () => {
+    if (agy) stdout.write("{}\n");
+    return EXIT.OK;
+  };
+  const alreadyRetried = Boolean(payload.stop_hook_active || (agy && Number(payload.executionNum) > 1));
+  const blockDecision = agy ? "continue" : "block";
+  const session = sessionIdOf(payload, "nosession");
   const pending = readPending(session, env);
   if (pending.length) {
     writePending(session, env, []);
     const first = pending[0];
-    appendEvent({ kind: "write", project: projectName(cwd, env), path: first.path, retried: !payload.stop_hook_active }, env);
-    if (payload.stop_hook_active) return EXIT.OK; // já devolveu uma vez: não entra em loop
+    appendEvent({ kind: "write", project: projectName(cwd, env), path: first.path, retried: !alreadyRetried }, env);
+    if (alreadyRetried) return replyAllow(); // já devolveu uma vez: não entra em loop
     stdout.write(
       `${JSON.stringify({
-        decision: "block",
+        decision: blockDecision,
         reason: `O texto gravado em "${first.path}" está em ${first.detected}, mas esse caminho exige ${first.language}. Reescreva o conteúdo do arquivo em ${first.language} e grave de novo.`,
       })}\n`,
     );
@@ -286,15 +367,18 @@ async function hookStop(payload, { env, cwd, stdout }) {
   }
 
   const { config, output } = loadConfig({ cwd, env });
-  if (!config.enabled) return EXIT.OK;
+  if (!config.enabled) return replyAllow();
   const expectedName = output.default ?? nativeReplyLanguage(env);
-  const text = typeof payload.last_assistant_message === "string" ? payload.last_assistant_message : "";
+  let text = typeof payload.last_assistant_message === "string" ? payload.last_assistant_message : "";
+  if (!text && agy && payload.transcriptPath) {
+    text = lastTranscriptStep(payload.transcriptPath, "PLANNER_RESPONSE")?.content ?? "";
+  }
   const expected = expectedName ? resolveLanguageName(expectedName) : null;
-  if (!expected || !text.trim()) return EXIT.OK;
+  if (!expected || !text.trim()) return replyAllow();
 
   const lt = new LanguageTool({ url: config.lt.url, timeoutMs: config.budgetMs });
   const detected = await dominantLanguage(text, config, lt);
-  if (!detected) return EXIT.OK;
+  if (!detected) return replyAllow();
   const ok = detected.base === expected;
   appendEvent(
     {
@@ -307,15 +391,15 @@ async function hookStop(payload, { env, cwd, stdout }) {
     },
     env,
   );
-  if (ok || payload.stop_hook_active) return EXIT.OK;
+  if (ok || alreadyRetried) return replyAllow();
   if (!output.enforceReply) {
     if (config.notify) notify(formatOutputNotice({ expected: expectedName, detected: detected.base }), { env });
-    return EXIT.OK;
+    return replyAllow();
   }
   // garantia da resposta da conversa: devolve ao agente refazer, uma vez
   stdout.write(
     `${JSON.stringify({
-      decision: "block",
+      decision: blockDecision,
       reason: `Your last answer was written in ${detected.base}, but the reply language in this repository is ${expectedName}. Write the whole answer again in ${expectedName}, whatever language the person used.`,
     })}\n`,
   );

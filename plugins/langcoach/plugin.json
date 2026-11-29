@@ -1,0 +1,6 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "langcoach",
+  "version": "0.2.2",
+  "description": "Passive local language coach (LanguageTool) — review skill & local panel"
+}

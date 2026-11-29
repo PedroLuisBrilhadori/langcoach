@@ -1,0 +1,30 @@
+{
+  "langcoach": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./bin/langcoach.mjs hook prompt",
+        "timeout": 4
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./bin/langcoach.mjs hook write",
+            "timeout": 4
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./bin/langcoach.mjs hook stop",
+        "timeout": 4
+      }
+    ]
+  }
+}
